@@ -228,9 +228,9 @@ impl Recipe {
     /// leading tab and trailing newline.
     ///
     /// For multi-line recipes (with backslash continuations), this returns the
-    /// full text including the internal newlines and continuation-line indentation,
-    /// but still excluding the leading tab of the first line and the final newline.
-    /// This preserves the exact content needed for a lossless round-trip.
+    /// full text including the internal newlines, excluding the leading tab of
+    /// the first line, the recipe prefix at the start of continuation lines and
+    /// the final newline. [`Recipe::replace_text`] puts those prefixes back.
     ///
     /// For comment-only lines, this returns an empty string.
     pub fn text(&self) -> String {
@@ -445,6 +445,46 @@ impl Recipe {
             .children_with_tokens()
             .find(|it| it.kind() == COMMENT)
             .map(|it| it.text_range().start())
+    }
+
+    /// `text`, a replacement for the text of this recipe, with the recipe
+    /// prefix put back at the start of the continuation lines whose
+    /// counterpart in this recipe has one, written as a tab.
+    ///
+    /// [`Recipe::text`] leaves that prefix out, so without this a recipe
+    /// replaced by an edited copy of its text would lose it. Lines past the
+    /// end of this recipe follow its last line; with no continuation lines
+    /// to go by, `text` is returned as it is.
+    pub(crate) fn with_continuation_prefixes(&self, text: &str) -> String {
+        let mut raw_lengths = vec![0];
+        for token in self.body_tokens() {
+            if token.kind() == NEWLINE {
+                raw_lengths.push(0);
+            } else if let Some(length) = raw_lengths.last_mut() {
+                *length += token.text().len();
+            }
+        }
+        let shell_text = self.shell_text();
+        let prefixed: Vec<bool> = raw_lengths
+            .iter()
+            .zip(shell_text.split('\n'))
+            .skip(1)
+            .map(|(raw, shell)| *raw > shell.len())
+            .collect();
+        let Some(last) = prefixed.last().copied() else {
+            return text.to_string();
+        };
+        text.split('\n')
+            .enumerate()
+            .map(|(i, line)| {
+                if i > 0 && prefixed.get(i - 1).copied().unwrap_or(last) {
+                    format!("\t{line}")
+                } else {
+                    line.to_string()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     /// The tokens of this recipe without the leading indentation and the
@@ -986,6 +1026,10 @@ impl Recipe {
     /// allowed, but a newline not preceded by a backslash or a trailing
     /// backslash that would join the line with the next one is not.
     ///
+    /// `new_text` is written like [`Recipe::text`]: where a continuation
+    /// line of this recipe starts with the recipe prefix, the line that
+    /// replaces it gets the prefix too.
+    ///
     /// # Example
     /// ```
     /// use makefile_lossless::Makefile;
@@ -1031,7 +1075,7 @@ impl Recipe {
         let new_syntax = build_recipe(
             prefix,
             self.recipe_prefix(),
-            new_text,
+            &self.with_continuation_prefixes(new_text),
             &eol,
             "Recipe::try_replace_text",
         )?;
@@ -2327,7 +2371,7 @@ mod tests {
         let mut recipe = rule.recipe_nodes().next().unwrap();
         let other = rule.recipe_nodes().next().unwrap();
         let tokens = tokens_in(&recipe);
-        recipe.try_replace_text("  echo a \\\n\t  c").unwrap();
+        recipe.try_replace_text("  echo a \\\n  c").unwrap();
         assert_eq!(makefile.to_string(), "all:\n\t  echo a \\\n\t  c\n");
         assert_eq!(other.text(), "  echo a \\\n  c");
         assert_eq!(recipe.syntax(), other.syntax());
@@ -2359,6 +2403,37 @@ mod tests {
             .collect();
         assert_eq!(replaced, vec!["@"]);
         crate::test_util::assert_matches_reparse(&makefile);
+    }
+
+    #[test]
+    fn test_replace_keeps_continuation_prefix() {
+        let source = "all:\n\tset -e; \\\n\tfor t in a b; do \\\n\t\techo --x $$t; \\\n  done\n";
+        let makefile: Makefile = source.parse().unwrap();
+        let mut rule = makefile.rules().next().unwrap();
+        let mut recipe = rule.recipe_nodes().next().unwrap();
+        let text = recipe.text();
+        assert_eq!(
+            text,
+            "set -e; \\\nfor t in a b; do \\\n\techo --x $$t; \\\n  done"
+        );
+
+        assert!(rule.try_replace_command(0, &text).unwrap());
+        assert_eq!(makefile.to_string(), source);
+
+        recipe.try_replace_text(&text.replace(" --x", "")).unwrap();
+        assert_eq!(
+            makefile.to_string(),
+            "all:\n\tset -e; \\\n\tfor t in a b; do \\\n\t\techo $$t; \\\n  done\n"
+        );
+        crate::test_util::assert_matches_reparse(&makefile);
+    }
+
+    #[test]
+    fn test_replace_adds_continuation_lines_as_written() {
+        let makefile: Makefile = "all:\n\techo a\n".parse().unwrap();
+        let mut rule = makefile.rules().next().unwrap();
+        assert!(rule.try_replace_command(0, "echo a \\\n\tb").unwrap());
+        assert_eq!(makefile.to_string(), "all:\n\techo a \\\n\tb\n");
     }
 
     #[test]

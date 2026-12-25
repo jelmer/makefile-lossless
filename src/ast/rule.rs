@@ -1173,6 +1173,10 @@ impl Rule {
     /// line continuation, or ends in a backslash that would join it with
     /// the next line.
     ///
+    /// `line` is written like [`Recipe::text`]: where a continuation line of
+    /// the command being replaced starts with the recipe prefix, the line
+    /// that replaces it gets the prefix too.
+    ///
     /// # Example
     /// ```
     /// use makefile_lossless::Rule;
@@ -1197,7 +1201,7 @@ impl Rule {
         let prefix = recipe_prefix_before(&parent, target_node.index());
         let syntax = build_command(
             prefix,
-            line,
+            &recipe.with_continuation_prefixes(line),
             &line_ending(self.syntax()),
             "Rule::try_replace_command",
         )?;
