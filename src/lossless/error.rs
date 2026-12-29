@@ -107,24 +107,6 @@ impl std::fmt::Display for InvalidEdit {
 
 impl std::error::Error for InvalidEdit {}
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_invalid_edit_display() {
-        let error = invalid_edit(
-            InvalidEditKind::InvalidArgument,
-            "Rule::set_targets",
-            "Cannot set empty targets list for a rule",
-        );
-        assert_eq!(
-            error.to_string(),
-            "Invalid edit: Rule::set_targets: Cannot set empty targets list for a rule"
-        );
-    }
-}
-
 /// An [`Error::InvalidEdit`] for the editing method `operation`.
 pub(crate) fn invalid_edit(
     kind: InvalidEditKind,
@@ -360,3 +342,21 @@ impl std::fmt::Display for ParseKeywordError {
 }
 
 impl std::error::Error for ParseKeywordError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_invalid_edit_display() {
+        let error = invalid_edit(
+            InvalidEditKind::InvalidArgument,
+            "Rule::set_targets",
+            "Cannot set empty targets list for a rule",
+        );
+        assert_eq!(
+            error.to_string(),
+            "Invalid edit: Rule::set_targets: Cannot set empty targets list for a rule"
+        );
+    }
+}
